@@ -85,7 +85,10 @@ async function login(key) {
     try {
         const { value } = await readFile();
         state.status = value;
-        try { localStorage.setItem("anya.owner", token); } catch { /* Uses this tab until it closes. */ }
+        // Keep the token so the next visit skips the login card. Storage may be
+        // unavailable (private mode, blocked cookies), in which case the token
+        // still works for this tab.
+        try { localStorage.setItem("anya.owner", token); } catch { }
         $("login").hidden = true;
         $("welcome").textContent = "江江 · 玊玊 · 2026.09.05";
         $("welcome").hidden = false;
@@ -95,8 +98,15 @@ async function login(key) {
         $("key").value = "";
         showStatus();
     } catch (error) {
-        token = "";
-        try { localStorage.removeItem("anya.owner"); } catch { /* Browser storage may be disabled. */ }
+        // Only discard the token when GitHub says it is actually invalid, so a
+        // transient network or rate-limit error does not force a re-login.
+        const invalid = /令牌无效|没有权限|Bad credentials/i.test(error.message);
+        if (invalid) {
+            token = "";
+            try { localStorage.removeItem("anya.owner"); } catch { }
+            $("login").hidden = false;
+            $("status").hidden = true;
+        }
         $("login-message").textContent = error.message;
     }
 }
@@ -129,8 +139,17 @@ onSubmit("status-form", "status-message", async (form, message) => {
 });
 
 $("logout").onclick = async () => {
-    try { localStorage.removeItem("anya.owner"); } catch { /* Browser storage may be disabled. */ }
-    location.reload();
+    try { localStorage.removeItem("anya.owner"); } catch { }
+    location.replace(location.pathname);
 };
 
-if (token) login(token);
+// A saved link such as .../anya-state/#key=<token> logs in automatically, which
+// survives browsers that clear site storage between visits. The token is removed
+// from the address bar right away so it is not left visible or in history.
+const fromLink = new URLSearchParams(location.hash.slice(1)).get("key");
+if (fromLink) {
+    history.replaceState(null, "", location.pathname);
+    login(fromLink);
+} else if (token) {
+    login(token);
+}
