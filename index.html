@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#fbf7f0">
+<title>江江状态</title>
+<style>
+  :root {
+    --paper: #fbf7f0;
+    --ink: #2f2a26;
+    --muted: #8a8179;
+    --line: #e4dcd1;
+    --accent: #c2552f;
+    --accent-soft: #f6e3d9;
+    --ok: #2e7d4f;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    padding: 20px 18px calc(24px + env(safe-area-inset-bottom));
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  h1 { font-size: 19px; margin: 0 0 4px; letter-spacing: .04em; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+  .card {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 16px;
+    margin-bottom: 14px;
+  }
+  .current { display: flex; align-items: baseline; gap: 10px; }
+  .current .big { font-size: 30px; font-weight: 600; letter-spacing: .02em; }
+  .current .age { color: var(--muted); font-size: 13px; }
+  .current .note { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin-top: 4px;
+  }
+  button.act {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+    border-radius: 12px;
+    padding: 13px 4px;
+    font-size: 14px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: .15s;
+  }
+  button.act:active { transform: scale(.96); }
+  button.act[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+  input[type=text] {
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 13px;
+    font: inherit;
+    background: #fff;
+    color: var(--ink);
+  }
+  input[type=text]:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  .send {
+    width: 100%;
+    margin-top: 16px;
+    background: var(--accent);
+    color: #fff;
+    border: 0;
+    border-radius: 14px;
+    padding: 15px;
+    font-size: 16px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .send:disabled { opacity: .55; }
+  .msg { font-size: 13px; margin-top: 10px; min-height: 18px; color: var(--muted); }
+  .msg.ok { color: var(--ok); }
+  .msg.err { color: #b3261e; }
+  details { margin-top: 6px; }
+  summary { font-size: 13px; color: var(--muted); cursor: pointer; }
+  .token-row { margin-top: 10px; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.6; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<h1>江江状态</h1>
+<div class="sub">改动会同步到小屏 · Rozen12123</div>
+
+<div class="card">
+  <div class="current">
+    <span class="big" id="now">—</span>
+    <span class="age" id="age"></span>
+  </div>
+  <div class="note" id="nowNote"></div>
+</div>
+
+<div class="card">
+  <div class="grid" id="acts"></div>
+  <label for="note">备注（最多 24 字）</label>
+  <input id="note" type="text" maxlength="24" placeholder="例如：实验跑完就来找你">
+  <button class="send" id="send">发送到小屏</button>
+  <div class="msg" id="msg"></div>
+
+  <details id="setupBox">
+    <summary>设置访问令牌</summary>
+    <div class="hint">
+      需要一个 GitHub 个人访问令牌（Fine-grained），仅授予本仓库
+      <b>Contents: Read and write</b> 权限。令牌只保存在这台设备的浏览器里。
+    </div>
+    <div class="token-row">
+      <input id="token" type="password" placeholder="粘贴 GitHub 令牌" autocomplete="off">
+    </div>
+    <button class="send" id="saveToken" style="margin-top:10px;padding:11px;font-size:15px">保存令牌</button>
+  </details>
+</div>
+
+<script>
+const OWNER = "Rozen12123";
+const REPO = "anya-state";
+const FILE = "status.json";
+const API = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${FILE}`;
+const RAW = `https://raw.githubusercontent.com/${OWNER}/${REPO}/main/${FILE}`;
+const PAGE = `https://${OWNER.toLowerCase()}.github.io/${REPO}/`;
+
+const ACTS = [
+  ["sleep", "睡觉"], ["eat", "吃饭"], ["study", "学习"], ["sport", "运动"],
+  ["out", "出去玩"], ["lab", "做实验"], ["rest", "休息"], ["busy", "在忙"],
+];
+
+const $ = id => document.getElementById(id);
+let picked = "rest";
+let state = { activity: "rest", note: "", changed: 0 };
+
+const tokenKey = "anya.gh.token";
+const getToken = () => { try { return localStorage.getItem(tokenKey) || ""; } catch { return ""; } };
+const setToken = t => { try { t ? localStorage.setItem(tokenKey, t) : localStorage.removeItem(tokenKey); } catch {} };
+
+function renderActs() {
+  $("acts").innerHTML = "";
+  for (const [id, label] of ACTS) {
+    const b = document.createElement("button");
+    b.className = "act";
+    b.textContent = label;
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(id === picked));
+    b.onclick = () => { picked = id; renderActs(); };
+    $("acts").append(b);
+  }
+}
+
+function fmtAge(changed) {
+  if (!changed) return "";
+  const now = Math.floor(Date.now() / 1000);
+  const diff = Math.max(0, now - changed);
+  if (diff < 60) return "刚刚更新";
+  const m = Math.floor(diff / 60);
+  if (m < 60) return `${m} 分钟前`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} 小时前`;
+  return `${Math.floor(h / 24)} 天前`;
+}
+
+function paint() {
+  const label = (ACTS.find(a => a[0] === state.activity) || [null, "—"])[1];
+  $("now").textContent = label;
+  $("age").textContent = fmtAge(state.changed);
+  $("nowNote").textContent = state.note ? `「${state.note}」` : "";
+  $("note").value = state.note || "";
+  picked = state.activity;
+  renderActs();
+}
+
+async function loadState() {
+  try {
+    const r = await fetch(RAW + "?t=" + Date.now(), { cache: "no-store" });
+    if (r.ok) { state = await r.json(); paint(); }
+  } catch {}
+}
+
+function msg(text, kind) {
+  const el = $("msg");
+  el.textContent = text;
+  el.className = "msg" + (kind ? " " + kind : "");
+}
+
+async function readRemoteSha(token) {
+  const r = await fetch(API + "?t=" + Date.now(), {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
+    cache: "no-store",
+  });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`读取失败（${r.status}）`);
+  const d = await r.json();
+  let content = "";
+  try { content = decodeURIComponent(escape(atob(d.content.replace(/\n/g, "")))); } catch { content = "{}"; }
+  return { sha: d.sha, data: JSON.parse(content || "{}") };
+}
+
+async function send() {
+  const token = getToken();
+  if (!token) { $("setupBox").open = true; msg("请先设置访问令牌。", "err"); return; }
+  $("send").disabled = true;
+  msg("正在发送…");
+  try {
+    const remote = await readRemoteSha(token);
+    const prev = remote && remote.data ? remote.data : {};
+    const body = {
+      activity: picked,
+      note: $("note").value.trim().slice(0, 24),
+      changed: Math.floor(Date.now() / 1000),
+    };
+    const payload = {
+      message: `status: ${body.activity}`,
+      content: btoa(unescape(encodeURIComponent(JSON.stringify(body, null, 2) + "\n"))),
+      branch: "main",
+    };
+    if (remote && remote.sha) payload.sha = remote.sha;
+    const r = await fetch(API, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) {
+      const t = await r.text();
+      throw new Error(`写入失败（${r.status}）${t.slice(0, 80)}`);
+    }
+    state = body;
+    paint();
+    msg("已发送，小屏最多 1 分钟会更新。", "ok");
+  } catch (e) {
+    msg(String(e.message || e), "err");
+  } finally {
+    $("send").disabled = false;
+  }
+}
+
+$("send").onclick = send;
+$("saveToken").onclick = () => {
+  const t = $("token").value.trim();
+  if (!/^(gh[pousr]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)$/.test(t)) { msg("令牌格式看起来不对。", "err"); return; }
+  setToken(t);
+  $("token").value = "";
+  $("setupBox").open = false;
+  msg("令牌已保存到本机。", "ok");
+};
+
+if (getToken()) $("setupBox").open = false;
+else $("setupBox").open = true;
+paint();
+loadState();
+setInterval(loadState, 30000);
+</script>
+</body>
+</html>
