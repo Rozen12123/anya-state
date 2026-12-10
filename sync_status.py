@@ -14,17 +14,35 @@ import urllib.request
 
 REPO = "Rozen12123/anya-state"
 FILE = "status.json"
-RAW = f"https://raw.githubusercontent.com/{REPO}/main/{FILE}"
+# raw.githubusercontent.com is frequently reset on mainland networks, while the
+# REST API stays reachable, so read the file through the API instead.
+API = f"https://api.github.com/repos/{REPO}/contents/{FILE}"
 DB = "/home/pi/services/anya/current/PocketCritter/gift_service/.runtime/db/data.db"
 ROW_ID = "currentstatus00"
 ACTIVITIES = {"sleep", "eat", "study", "sport", "out", "lab", "rest", "busy"}
 POLL_SECONDS = 60
+TRIES = 3
+
+
+def fetch_once():
+    req = urllib.request.Request(API, headers={
+        "Accept": "application/vnd.github.raw",
+        "User-Agent": "anya-sync",
+        "Cache-Control": "no-cache",
+    })
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read().decode("utf-8"))
 
 
 def fetch():
-    req = urllib.request.Request(RAW, headers={"Cache-Control": "no-cache", "User-Agent": "anya-sync"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    last = None
+    for attempt in range(TRIES):
+        try:
+            return fetch_once()
+        except Exception as exc:
+            last = exc
+            time.sleep(3)
+    raise last
 
 
 def apply(payload):
